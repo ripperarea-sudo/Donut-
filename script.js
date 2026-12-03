@@ -1,6 +1,6 @@
 
-import { initializeApp } from
-"https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
+import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-storage.js";
 
 import {
     getAuth,
@@ -32,6 +32,7 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
+const storage = getStorage(app);
 
 // =================================
 // 2. HTML ELEMENTS
@@ -280,8 +281,16 @@ function openPage(page) {
         home: "หน้าหลัก",
         profile: "โปรไฟล์ของฉัน",
         activity: "กิจกรรมของฉัน",
-        settings: "ตั้งค่า"
+        settings: "ตั้งค่า",
+        iphone18: "iPhone 18 Pro Max"
     };
+    if (page === "iphone18") {
+        const frame = document.getElementById("iphone18Frame");
+        if (frame && !frame.dataset.loaded) {
+            frame.src = "./index18.html";
+            frame.dataset.loaded = "true";
+        }
+    }
 
     document.getElementById("pageTitle").textContent =
         titles[page] || "DONUT";
@@ -306,6 +315,7 @@ document.querySelectorAll("[data-go]").forEach(button => {
 function showDashboard(user) {
 
     currentUser = user;
+    loadProfileAppearance(user);
 
     authPage.classList.add("hidden");
     dashboard.classList.remove("hidden");
@@ -449,7 +459,130 @@ document.getElementById("editNameBtn").addEventListener("click", async () => {
 });
 
 // =================================
-// 14. PERSONAL TASK LIST
+// 14. PROFILE PHOTO, COVER AND FRAME
+// =================================
+const avatarNodes = ["profileAvatar", "sideAvatar", "topAvatar", "homeAvatar"]
+    .map(id => document.getElementById(id)).filter(Boolean);
+const photoInput = document.getElementById("profilePhotoInput");
+const coverInput = document.getElementById("profileCoverInput");
+const frameSelect = document.getElementById("avatarFrameSelect");
+const profileCover = document.getElementById("profileCover");
+
+function userSettingKey(key) {
+    return currentUser ? `donut_${key}_${currentUser.uid}` : null;
+}
+function applyAvatarPhoto(url) {
+    avatarNodes.forEach(node => {
+        const img = node.querySelector(".avatar-image");
+        const fallback = node.querySelector(".avatar-fallback");
+        if (!img) return;
+        if (url) {
+            img.src = url;
+            img.style.display = "block";
+            node.classList.add("has-photo");
+            if (fallback) fallback.style.display = "none";
+        } else {
+            img.removeAttribute("src");
+            img.style.display = "none";
+            node.classList.remove("has-photo");
+            if (fallback) fallback.style.display = "";
+        }
+    });
+}
+function applyAvatarFrame(frame) {
+    const allowed = ["neon", "gold", "ice", "galaxy"];
+    const selected = allowed.includes(frame) ? frame : "neon";
+    avatarNodes.forEach(node => {
+        node.classList.remove(...allowed.map(x => `frame-${x}`));
+        node.classList.add(`frame-${selected}`);
+    });
+    if (frameSelect) frameSelect.value = selected;
+}
+function applyCover(url) {
+    if (!profileCover) return;
+    profileCover.style.backgroundImage = url ? `linear-gradient(#0002,#0004), url("${url}")` : "";
+    profileCover.classList.toggle("has-cover", !!url);
+}
+async function resizeImage(file, maxWidth, maxHeight, quality=0.86) {
+    if (!file || !/^image\/(png|jpeg|webp)$/.test(file.type)) throw new Error("รองรับเฉพาะไฟล์ PNG, JPG หรือ WEBP");
+    if (file.size > 8 * 1024 * 1024) throw new Error("ไฟล์ต้องมีขนาดไม่เกิน 8 MB");
+    const image = await createImageBitmap(file);
+    const scale = Math.min(1, maxWidth / image.width, maxHeight / image.height);
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(image.width * scale));
+    canvas.height = Math.max(1, Math.round(image.height * scale));
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    image.close?.();
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/webp", quality));
+    if (!blob) throw new Error("แปลงรูปไม่สำเร็จ");
+    return blob;
+}
+async function saveProfileImage(file, kind) {
+    if (!currentUser) throw new Error("กรุณาเข้าสู่ระบบก่อน");
+    const isCover = kind === "cover";
+    const blob = await resizeImage(file, isCover ? 1600 : 640, isCover ? 650 : 640);
+    const path = `profile-media/${currentUser.uid}/${kind}.webp`;
+    const target = storageRef(storage, path);
+    await uploadBytes(target, blob, { contentType: "image/webp", cacheControl: "public,max-age=3600" });
+    const url = await getDownloadURL(target);
+    if (isCover) {
+        localStorage.setItem(userSettingKey("cover"), url);
+        applyCover(url);
+    } else {
+        await updateProfile(currentUser, { photoURL: url });
+        await currentUser.reload();
+        currentUser = auth.currentUser;
+        applyAvatarPhoto(url);
+    }
+    return url;
+}
+if (photoInput) photoInput.addEventListener("change", async () => {
+    const file = photoInput.files?.[0];
+    if (!file) return;
+    const label = document.querySelector('label[for="profilePhotoInput"]');
+    try {
+        if (label) label.textContent = "กำลังบันทึกรูป...";
+        await saveProfileImage(file, "avatar");
+        notify("เปลี่ยนรูปโปรไฟล์สำเร็จ");
+    } catch (error) {
+        console.error("Profile photo upload:", error);
+        notify(error.code === "storage/unauthorized" ? "Firebase Storage ปฏิเสธการบันทึก โปรดตรวจสอบ Storage Rules" : (error.message || "อัปโหลดรูปไม่สำเร็จ"));
+    } finally {
+        photoInput.value = "";
+        if (label) label.innerHTML = "<i class='bx bx-image-add'></i> เลือกรูปโปรไฟล์";
+    }
+});
+if (coverInput) coverInput.addEventListener("change", async () => {
+    const file = coverInput.files?.[0];
+    if (!file) return;
+    const label = document.querySelector('label[for="profileCoverInput"]');
+    try {
+        if (label) label.textContent = "กำลังบันทึก...";
+        await saveProfileImage(file, "cover");
+        notify("เปลี่ยนภาพหน้าปกสำเร็จ");
+    } catch (error) {
+        console.error("Profile cover upload:", error);
+        notify(error.code === "storage/unauthorized" ? "Firebase Storage ปฏิเสธการบันทึก โปรดตรวจสอบ Storage Rules" : (error.message || "อัปโหลดหน้าปกไม่สำเร็จ"));
+    } finally {
+        coverInput.value = "";
+        if (label) label.innerHTML = "<i class='bx bx-image-add'></i> เปลี่ยนหน้าปก";
+    }
+});
+if (frameSelect) frameSelect.addEventListener("change", () => {
+    const frame = frameSelect.value;
+    applyAvatarFrame(frame);
+    if (currentUser) localStorage.setItem(userSettingKey("avatarFrame"), frame);
+    notify("เปลี่ยนกรอบโปรไฟล์แล้ว");
+});
+function loadProfileAppearance(user) {
+    applyAvatarPhoto(user.photoURL || "");
+    applyAvatarFrame(localStorage.getItem(`donut_avatarFrame_${user.uid}`) || "neon");
+    applyCover(localStorage.getItem(`donut_cover_${user.uid}`) || "");
+}
+
+// =================================
+// 15. PERSONAL TASK LIST
 // =================================
 
 function taskStorageKey() {
