@@ -970,3 +970,10 @@ input { min-width: 0; }
 .top-avatar .avatar-image { width: 100%; height: 100%; inset: 0; }
 .iphone-app-shell { position: relative; }
 .iphone-app-shell iframe { width: 100%; max-width: 100%; }
+
+/* DONUT profile cover */
+.profile-cover{position:relative;width:min(100%,680px);height:190px;margin:0 auto 0;border-radius:22px 22px 0 0;background:linear-gradient(135deg,#30205a,#15172f 55%,#17384a);background-size:cover;background-position:center;overflow:hidden;border:1px solid #ffffff20}
+.cover-edit-btn{position:absolute;right:14px;bottom:12px;padding:9px 13px;border-radius:12px;background:#090b18cc;color:#fff;font-size:12px;cursor:pointer;border:1px solid #ffffff40;backdrop-filter:blur(12px)}
+.profile-card .profile-avatar{position:relative;margin-top:-58px;z-index:2;border:4px solid #151226}
+.profile-cover.has-cover{background-repeat:no-repeat}
+@media(max-width:600px){.profile-cover{height:135px;border-radius:18px 18px 0 0}}
